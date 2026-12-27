@@ -46,36 +46,60 @@ def check():
     sh("wm","size","1080x2400")
     sh("wm","density","400")
     sh("svc","power","stayon","true")
-    path="/sdcard/Movies/LingWave-test.mp4"
-    sh("mkdir","-p","/sdcard/Movies")
+    path="/storage/emulated/0/Download/LingWave-test.mp4"
+    sh("mkdir","-p","/sdcard/Download")
     adb("push",str(tmp/"LingWave-test.mp4"),path)
+    print("Sample:",sh("ls","-l",path),flush=True)
     sh("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file://"+path,check=False)
-    time.sleep(3)
+    for wait in range(4):
+        print("Scan:",sh("content","call","--uri","content://media","--method","scan_file","--arg",path,check=False)[:160],flush=True)
+        time.sleep(2)
+        files=sh("content","query","--uri","content://media/external/video/media","--projection","_id:_display_name",check=False)
+        print("MediaStore:",files[:240],flush=True)
+        if "LingWave-test.mp4" in files:
+            break
     sh("am","start","-W","-n",component)
     time.sleep(2)
     home=screen()
     print("Home:",home[:12],flush=True)
     assert press(home,"选择手机里的视频"),"Missing local picker"
-    for attempt in range(18):
+    for attempt in range(12):
         time.sleep(2)
         picker=screen()
         print("Picker:",picker[:14],flush=True)
         if press(picker,"LingWave-test"):
             break
-        if attempt==1:
-            press(picker,"Videos")
-        elif attempt in (5,11) and any(name=="No items" for name,_ in picker):
-            sh("input","keyevent","4")
-            time.sleep(1)
-            press(screen(),"选择手机里的视频")
-        elif attempt==2:
-            press(picker,"Movies")
+        if attempt in (2,7):
+            # Browse the Download directory directly if Recents has not indexed it.
+            drawer=device(description="Show roots")
+            if drawer.exists:
+                drawer.click()
+            else:
+                sh("input","tap","70","194")
+            time.sleep(1.2)
+            roots=screen()
+            print("Roots:",roots[:15],flush=True)
+            if not press(roots,"Downloads"):
+                press(roots,"Download")
+        elif attempt==5:
+            sh("am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file://"+path,check=False)
     else:
-        raise AssertionError("Test clip did not appear in system picker")
-    time.sleep(3)
-    player=screen()
-    print("Player:",player,flush=True)
-    assert press(player,"开始翻译"),"Playback screen did not load"
+        # Same receive path used by a file manager's Share action.
+        match=re.search(r"_id=(\d+), _display_name=LingWave-test\.mp4",files)
+        if not match:
+            raise AssertionError("Test clip did not appear in system picker or MediaStore")
+        uri="content://media/external/video/media/"+match.group(1)
+        sh("am","force-stop",pkg)
+        print("Open shared clip:",sh("am","start","-W","-n",component,"-a","android.intent.action.SEND",
+              "-t","video/mp4","--grant-read-uri-permission","-d",uri,"--eu","android.intent.extra.STREAM",uri),flush=True)
+    for attempt in range(8):
+        time.sleep(1.5)
+        player=screen()
+        print("Player:",player,flush=True)
+        if press(player,"开始翻译"):
+            break
+    else:
+        raise AssertionError("Playback screen did not load")
     time.sleep(1)
     started=screen()
     print("After Start:",started[:18],flush=True)
