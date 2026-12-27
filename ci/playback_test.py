@@ -103,18 +103,24 @@ def check():
     time.sleep(1)
     started=screen()
     print("After Start:",started[:18],flush=True)
-    assert not any(t.startswith("准备好后") for t,_ in started), "Start button did not trigger translation"
+    # The subtitle placeholder stays visible until both models have loaded.
+    # Check the action label, allowing the emulator time to draw its next frame.
     deadline=time.monotonic()+210
+    preparing=False
     last=[]
     while time.monotonic()<deadline:
         time.sleep(2)
         nodes=screen()
         texts=[name for name,b in nodes]
+        if any(t in ("取消准备","停止翻译","立即停止") for t in texts):
+            preparing=True
         if texts!=last:
             print("Caption screen:",texts[:15],flush=True)
             last=texts
         if any(re.search(r"失败|中断|无法初始化|无法播放|跟不上播放",t) for t in texts):
             raise AssertionError("An error was rendered in the player")
+        if time.monotonic()>deadline-190 and not preparing and "准备好后，点击开始翻译" in texts:
+            raise AssertionError("Start button did not trigger translation")
         zh=[t for t in texts if re.search(r'电脑|计算机|桌子|桌上|互联网|因特网|服务器|办公室|网络|连接到|学习',t) and not t.startswith("本机翻译")]
         en=[t for t in texts if re.search(r'\b(computer|table|internet|learning|server|office|network|connect)\b',t,re.I)]
         if zh and en:
