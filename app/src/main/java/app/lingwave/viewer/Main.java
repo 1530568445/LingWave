@@ -66,7 +66,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
                     }
                     if(heldForSpeech)state.setText("正在同步字幕，稍后自动继续播放…");
                 }
-                accepting=streaming&&video.playing&&!ending;
+                accepting=streaming&&!ending&&(video.exo!=null?video.exo.getPlayWhenReady():video.playing);
                 long t=SystemClock.elapsedRealtime();
                 if(!accepting)sincePlay=t;
                 else if(t-Math.max(sincePlay,lastSignal)>12000) {
@@ -306,7 +306,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
     }
     void requestStart(){
         if(!video.loaded()||waiting||engine!=null)return;
-        video.pause();waiting=true;lastPrime=-1;go.setText("取消准备");state.setText("正在准备双语字幕…");
+        video.pause();waiting=true;go.setText("取消准备");state.setText("正在准备双语字幕…");
         if(!video.youtube()){createEngine();return;}
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},AUDIO);
@@ -371,11 +371,25 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
                 sincePlay=lastSignal=SystemClock.elapsedRealtime();
                 go.setText("停止翻译");state.setText((cloud?"千问实时同传":"本机翻译")+"  ·  正在等待视频声音");
                 zh.setText("正在听取英文…");en.setText("播放视频后会显示双语字幕");
-                if(lastPrime<0&&!video.youtube()&&video.exo!=null&&video.exo.getPlaybackState()!=androidx.media3.common.Player.STATE_ENDED) {
-                    // Re-prime decoded audio at the paused position without losing the first words.
-                    lastPrime=video.position;suppressSeek=true;video.jump(video.exo.getCurrentPosition());suppressSeek=false;
+                if(video.exo!=null){
+                    // A paused player may already have decoded and discarded its first
+                    // PCM buffers before the speech engine was ready. Rebuild the
+                    // decoder queue even when the seek target is exactly zero.
+                    androidx.media3.exoplayer.ExoPlayer player=video.exo;
+                    long start=player.getPlaybackState()==androidx.media3.common.Player.STATE_ENDED?0:player.getCurrentPosition();
+                    suppressSeek=true;
+                    try {
+                        player.stop();
+                        player.seekTo(start);
+                        now=video.position=start;
+                        accepting=true;
+                        player.prepare();
+                    } finally {suppressSeek=false;}
+                } else {
+                    now=video.position;
+                    accepting=false;
                 }
-                now=video.position;accepting=!video.youtube();video.play();
+                video.play();
             }
             @Override public void note(String s){if(id==epoch)state.setText(s);}
             @Override public void line(String key,long start,long end,String src,String dst,boolean done){
@@ -403,10 +417,11 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
         engine=cloud?new Cloud(ui,host,token,terms):new Local(this,ui);
         engine.start();
     }
-    boolean suppressSeek;long lastPrime=-1;
+    boolean suppressSeek;
     @Override public void seeked(){
         if(!streaming||ending||suppressSeek)return;
         accepting=streaming=heldForSpeech=false;
+        if(video.exo!=null)video.pause();
         Engine e=engine;epoch++;engine=null;
         if(e!=null)e.close();
         waiting=true;state.setText("已跳转，正在同步新位置…");

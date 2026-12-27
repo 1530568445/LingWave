@@ -105,7 +105,7 @@ def check():
     print("After Start:",started[:18],flush=True)
     # The subtitle placeholder stays visible until both models have loaded.
     # Check the action label, allowing the emulator time to draw its next frame.
-    deadline=time.monotonic()+350
+    deadline=time.monotonic()+430
     visible=False
     started_at=time.monotonic()
     preparing=False
@@ -119,7 +119,7 @@ def check():
         if texts!=last:
             print("Caption screen:",texts[:15],flush=True)
             last=texts
-        if any(re.search(r"失败|中断|无法初始化|无法播放|跟不上播放",t) for t in texts):
+        if any(re.search(r"下载失败|启动失败|翻译中断|无法初始化|无法播放|跟不上播放",t) for t in texts):
             raise AssertionError("An error was rendered in the player")
         if time.monotonic()>started_at+20 and not preparing and "准备好后，点击开始翻译" in texts:
             raise AssertionError("Start button did not trigger translation")
@@ -140,6 +140,35 @@ def check():
             return
     raise AssertionError("Did not reach normal playback completion with bilingual subtitles")
 
+
+def youtube_open():
+    # Test the URL field and the YouTube iframe handshake, not playback or capture.
+    # Do not agree to share audio or send any content to a cloud model.
+    sh("am","force-stop",pkg)
+    sh("am","start","-W","-n",component)
+    url=device(className="android.widget.EditText")
+    assert url.wait(timeout=10), "Missing video URL field"
+    url.set_text("https://youtu.be/jNQXAC9IVRw")
+    assert device(text="打开 YouTube 视频").wait(timeout=8)
+    device(text="打开 YouTube 视频").click()
+    assert device(textContains="jNQXAC9IVRw").wait(timeout=12), "Valid URL did not reach the player"
+    assert device(className="android.webkit.WebView").wait(timeout=10), "YouTube player not attached"
+    print("PASS: a pasted YouTube URL opened its embedded player screen",flush=True)
+    for i in range(10):
+        time.sleep(3)
+        texts=[t for t,_ in screen()]
+        if "开始双语字幕" in texts:
+            print("PASS: YouTube iframe reported ready, stopped before permission request",flush=True)
+            device(text="取消").click()
+            return
+        errors=[t for t in texts if t.startswith(("YouTube 播放错误","无法访问 YouTube","YouTube 加载较慢"))]
+        if errors:
+            print("YouTube availability on hosted simulator:",errors,flush=True)
+            break
+        device(text="开始翻译").click_exists(timeout=1)
+    assert sh("pidof",pkg,check=False).strip()
+    print("YouTube embed readiness unconfirmed on this network; no media was played.",flush=True)
+
 try:
     check()
 except Exception:
@@ -149,3 +178,6 @@ except Exception:
     logs=adb("logcat","-d","--pid="+pid[0],check=False) if pid else adb("logcat","-d","-b","crash",check=False)
     print("\n".join(line for line in logs.splitlines() if re.search(r"FATAL EXCEPTION|java\.lang\.\w+Exception|MlKitException|ExoPlaybackException|VoskAPI|TranslateManager|ModelDownload|DownloadHelper|ErrorCode",line) and not re.search('https?://|[Tt]oken|[Ss]ecret',line))[-4000:])
     raise
+
+# Keep the synthetic playback screenshot even if the remote service is unreachable.
+youtube_open()

@@ -105,4 +105,27 @@ public class CoreTest {
         assertEquals(2,toggles);
         assertFalse(held);
     }
+
+    private byte[] voiced(){
+        ByteBuffer b=ByteBuffer.allocate(3200).order(ByteOrder.LITTLE_ENDIAN);
+        while(b.hasRemaining())b.putShort((short)1100);
+        return b.array();
+    }
+    @Test public void pausesSplitAtGapsOnly(){
+        SpeechPause p=new SpeechPause();
+        byte[] voice=voiced(),silence=new byte[3200];
+        for(int n=0;n<15;n++)assertFalse(p.boundary(voice));
+        assertFalse(p.boundary(silence));
+        assertFalse(p.boundary(voice));
+        assertFalse(p.boundary(silence));
+        assertTrue(p.boundary(silence));
+        p.reset();
+        for(int n=0;n<40;n++)assertFalse(p.boundary(silence));
+    }
+    @Test public void fallbackForSpeechWithoutGaps(){
+        SpeechPause p=new SpeechPause();
+        byte[] voice=voiced();
+        for(int n=0;n<84;n++)assertFalse(p.boundary(voice));
+        assertTrue(p.boundary(voice));
+    }
 }

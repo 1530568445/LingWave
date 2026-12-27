@@ -27,12 +27,12 @@ jobs:
         run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
       - name: Validate APK signature and contents
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LingWave-0.1.2.apk
-          python3 verify_apk.py LingWave-0.1.2.apk
+          cp app/build/outputs/apk/debug/app-debug.apk LingWave-0.1.3.apk
+          python3 verify_apk.py LingWave-0.1.3.apk
       - name: Downloadable APK
         uses: actions/upload-artifact@v7
         with:
-          path: LingWave-0.1.2.apk
+          path: LingWave-0.1.3.apk
           archive: false
           if-no-files-found: error
           retention-days: 30
@@ -41,7 +41,7 @@ jobs:
       - name: Install, launch and translate the entire video on Android 15
         timeout-minutes: 14
         run: |
-          source ./smoke.sh LingWave-0.1.2.apk
+          source ./smoke.sh LingWave-0.1.3.apk
           "$RUNNER_TEMP/uitest/bin/python" ci/playback_test.py
       - name: Save bilingual playback screenshot
         if: always()

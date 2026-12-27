@@ -115,7 +115,20 @@ final class Local extends Engine {
             announce("正在准备英中语言包，首次使用需要联网…");
             tr=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
                     .setTargetLanguage(TranslateLanguage.CHINESE).build());
-            Tasks.await(tr.downloadModelIfNeeded(new DownloadConditions.Builder().build()),180,TimeUnit.SECONDS);
+            DownloadConditions download=new DownloadConditions.Builder().build();
+            com.google.android.gms.tasks.Task<Void> pack=null;
+            for(int attempt=1;attempt<=3&&!stopped;attempt++){
+                // Avoid starting multiple parallel downloads on a slow connection.
+                if(pack==null||pack.isComplete()&&!pack.isSuccessful())pack=tr.downloadModelIfNeeded(download);
+                try{
+                    Tasks.await(pack,90,TimeUnit.SECONDS);
+                    break;
+                }catch(TimeoutException|ExecutionException problem){
+                    if(attempt==3)throw problem;
+                    announce("英中语言包尚未就绪，正在重试（"+(attempt+1)+"/3）… 可点取消准备");
+                    Thread.sleep(2000);
+                }
+            }
             if(stopped)return;
             // ML Kit initializes its runtime on the first sentence. Finish this
             // before starting playback so it cannot block live speech recognition.
@@ -126,6 +139,7 @@ final class Local extends Engine {
             reason="本机翻译中断，重新开始可继续。";
             try(Recognizer r=new Recognizer(m,16000f)){
                 online();
+                SpeechPause pauses=new SpeechPause();
                 int batch=0;
                 long at=0;
                 while(!stopped) {
@@ -134,10 +148,11 @@ final class Local extends Engine {
                     at=Math.max(0,now-frames.size()*100L);
                     boolean complete=r.acceptWaveForm(b,b.length);
                     batch++;
-                    if(complete||batch>=65) {
+                    if(complete||pauses.boundary(b)) {
                         String data=complete?r.getResult():r.getFinalResult();
                         accept(tr,new JSONObject(data).optString("text").trim(),at,true);
                         if(!complete) r.reset();
+                        pauses.reset();
                         batch=0;
                     } else if(batch%3==0) {
                         accept(tr,new JSONObject(r.getPartialResult()).optString("partial").trim(),at,false);
