@@ -32,8 +32,9 @@ def screen():
     return []
 
 def press(nodes,needle):
-    for label,bounds in nodes:
-        if needle in label:
+    # Prefer the exact button over a longer hint containing its label.
+    for label,bounds in sorted(nodes,key=lambda n:n[0]!=needle):
+        if label==needle or (needle=="LingWave-test" and label.startswith(needle)):
             x,y,u,v=map(int,re.findall(r'\d+',bounds))
             sh("input","tap",str((x+u)//2),str((y+v)//2))
             return True
@@ -75,6 +76,10 @@ def check():
     player=screen()
     print("Player:",player,flush=True)
     assert press(player,"开始翻译"),"Playback screen did not load"
+    time.sleep(1)
+    started=screen()
+    print("After Start:",started[:18],flush=True)
+    assert not any(t.startswith("准备好后") for t,_ in started), "Start button did not trigger translation"
     deadline=time.monotonic()+210
     last=[]
     while time.monotonic()<deadline:
@@ -84,7 +89,7 @@ def check():
         if texts!=last:
             print("Caption screen:",texts[:15],flush=True)
             last=texts
-        if any("失败" in t or "中断" in t or "无法初始化" in t for t in texts):
+        if any(re.search(r"失败|中断|无法初始化|无法播放|跟不上播放",t) for t in texts):
             raise AssertionError("An error was rendered in the player")
         zh=[t for t in texts if re.search(r'电脑|计算机|桌子|桌上|互联网|因特网|服务器|办公室|网络|连接到|学习',t) and not t.startswith("本机翻译")]
         en=[t for t in texts if re.search(r'\b(computer|table|internet|learning|server|office|network|connect)\b',t,re.I)]
@@ -101,6 +106,7 @@ try:
 except Exception:
     capture()
     print("Diagnostics:",sh("dumpsys","window","displays",check=False).split("mCurrentFocus=")[-1][:160])
-    logs=adb("logcat","-d","-t","1500",check=False)
-    print("\n".join(line for line in logs.splitlines() if re.search(r"FATAL EXCEPTION|java\.lang\.\w+Exception|MlKitException|ExoPlaybackException|VoskAPI",line))[-3200:])
+    pid=sh("pidof",pkg,check=False).split()
+    logs=adb("logcat","-d","--pid="+pid[0],check=False) if pid else adb("logcat","-d","-b","crash",check=False)
+    print("\n".join(line for line in logs.splitlines() if re.search(r"FATAL EXCEPTION|java\.lang\.\w+Exception|MlKitException|ExoPlaybackException|VoskAPI|TranslateManager|ModelDownload|DownloadHelper|ErrorCode",line) and not re.search('https?://|[Tt]oken|[Ss]ecret',line))[-4000:])
     raise
