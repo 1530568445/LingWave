@@ -24,7 +24,16 @@ jobs:
           import os,json
           from pathlib import Path
           index=json.loads((Path(os.environ['RUNNER_TEMP'])/'index.json').read_text())['artifacts']
-          apk=next(a for a in index if a['name'].endswith('.apk') and not a['expired'] and a['workflow_run']['head_branch']=='main' and a['workflow_run']['head_repository_id']==int(os.environ['GITHUB_REPOSITORY_ID']))
+          candidates=[a for a in index if a['name'].endswith('.apk') and not a['expired'] and a['workflow_run']['head_branch']=='main' and a['workflow_run']['head_repository_id']==int(os.environ['GITHUB_REPOSITORY_ID'])]
+          # Use the latest passing build. If the emulator step failed after packaging, select the first delivered APK for retesting.
+          import subprocess
+          apk=min(candidates,key=lambda a:a['created_at'])
+          for item in sorted(candidates,key=lambda a:a['created_at'],reverse=True):
+              url="repos/"+os.environ['GITHUB_REPOSITORY']+"/actions/runs/"+str(item["workflow_run"]["id"])
+              run=json.loads(subprocess.check_output(["gh","api",url]))
+              if run.get('conclusion')=='success' and run.get('name')=='LingWave APK':
+                  apk=item
+                  break
           print('Selected',apk['name'],apk['digest'])
           with open(os.environ['GITHUB_OUTPUT'],'a') as log:
               print('run='+str(apk['workflow_run']['id']),file=log)
@@ -45,6 +54,8 @@ jobs:
           test "$(find package -type f | wc -l)" = 1
           cp "$(find package -type f | head -1)" "$RUNNER_TEMP/test.apk"
           echo "$DIGEST  $RUNNER_TEMP/test.apk" | sha256sum --check
+          python3 -m venv "$RUNNER_TEMP/uitest"
+          "$RUNNER_TEMP/uitest/bin/pip" install --quiet uiautomator2==3.10.1
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng ffmpeg > "$RUNNER_TEMP/packages.log"
           espeak-ng -v en-us -s 130 -w "$RUNNER_TEMP/voice.wav" "The computer is on the table. We are learning about the internet. The server is in the office. We can connect to the network."
@@ -52,11 +63,12 @@ jobs:
       - name: Exercise file playback, recognition and on-device translation
         run: |
           source ./smoke.sh "$RUNNER_TEMP/test.apk"
-          python3 ci/playback_test.py
+          "$RUNNER_TEMP/uitest/bin/python" ci/playback_test.py
+          cp "$RUNNER_TEMP/test.apk" "$RUNNER_TEMP/${{ steps.select.outputs.name }}"
       - name: Preserve the exact tested installation file
         uses: actions/upload-artifact@v7
         with:
-          path: package/**/*.apk
+          path: ${{ runner.temp }}/${{ steps.select.outputs.name }}
           archive: false
           if-no-files-found: ignore
           retention-days: 30
@@ -64,7 +76,7 @@ jobs:
         if: failure()
         run: |
           for f in sdk.log emulator.log; do
-            if test -f "$RUNNER_TEMP/$f"; then tail -c 1500 "$RUNNER_TEMP/$f"; fi
+            if test -f "$RUNNER_TEMP/$f"; then grep -Ei 'warning|error|fatal' "$RUNNER_TEMP/$f" | tail -20 || true; fi
           done
       - name: Save playback screenshot
         if: always()

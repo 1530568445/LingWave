@@ -14,6 +14,11 @@ if [[ ! -w /dev/kvm ]]; then
   sudo chgrp "$(id -gn)" /dev/kvm
   sudo chmod g+rw /dev/kvm
 fi
+# The headless emulator binary still links to PulseAudio on Ubuntu.
+if ! dpkg-query -W -f='${Status}' libpulse0 2>/dev/null | grep -q 'install ok installed'; then
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq libpulse0 libx11-6 libxcomposite1 libxkbcommon0 libxrandr2 libxi6 libxtst6 libnss3 > "$RUNNER_TEMP/host-deps.log"
+fi
 sdkmanager --install "emulator" "$image" > "$RUNNER_TEMP/sdk.log"
 echo no | avdmanager create avd -f -n "$avd" -k "$image" -d pixel_6 -p "$ANDROID_AVD_HOME/$avd.avd"
 # Honor the explicit AVD location even if a tools release writes its index under XDG.
@@ -30,7 +35,7 @@ log="$RUNNER_TEMP/emulator.log"
 cleanup_avd() {
   code=$?
   if ((code != 0)); then
-    tail -c 4000 "$log" || true
+    grep -Ei 'error|fatal|warning' "$log" | tail -30 || true
     adb devices || true
     if [[ -f "$RUNNER_TEMP/home.xml" ]]; then head -c 800 "$RUNNER_TEMP/home.xml"; fi
   fi

@@ -1,5 +1,6 @@
 """Black-box playback check using just the APK and a locally generated example."""
 import os, re, subprocess as sp, time
+import uiautomator2 as u2
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -17,15 +18,16 @@ def capture():
     shot=sp.check_output(["adb","exec-out","screencap","-p"],timeout=20)
     (tmp/"playback-test.png").write_bytes(shot)
 
+device=u2.connect(os.environ['ANDROID_SERIAL'])
 def screen():
     for attempt in range(3):
         try:
-            out=sh("uiautomator","dump","/sdcard/test-screen.xml",check=False)
-            if "dumped" in out:
-                doc=ET.fromstring(sh("cat","/sdcard/test-screen.xml"))
-                return [(n.get('text','').strip(),n.get('bounds','')) for n in doc.iter('node') if n.get('text','').strip()]
-        except (sp.SubprocessError,ET.ParseError):
-            pass
+            doc=ET.fromstring(device.dump_hierarchy(compressed=False))
+            nodes=[(n.get("text","").strip(),n.get("bounds","")) for n in doc.iter("node") if n.get("text","").strip()]
+            if nodes:
+                return nodes
+        except Exception as err:
+            print("Read screen retry",type(err).__name__)
         time.sleep(.6)
     return []
 
@@ -53,7 +55,7 @@ def check():
     home=screen()
     print("Home:",home[:12],flush=True)
     assert press(home,"选择手机里的视频"),"Missing local picker"
-    for attempt in range(5):
+    for attempt in range(18):
         time.sleep(2)
         picker=screen()
         print("Picker:",picker[:14],flush=True)
@@ -61,6 +63,10 @@ def check():
             break
         if attempt==1:
             press(picker,"Videos")
+        elif attempt in (5,11) and any(name=="No items" for name,_ in picker):
+            sh("input","keyevent","4")
+            time.sleep(1)
+            press(screen(),"选择手机里的视频")
         elif attempt==2:
             press(picker,"Movies")
     else:
