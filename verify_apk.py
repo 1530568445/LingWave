@@ -19,7 +19,7 @@ def check(apk):
         for field in ("failures","errors","skipped"):
             require(int(report.get(field,"0"))==0,"test did not pass: "+str(result))
         n+=int(report.get("tests","0"))
-    require(n>=7,"test suite did not run in full")
+    require(n>=9,"test suite did not run in full")
     print("Passed unit tests:",n)
     sig=tool("apksigner",["verify","--verbose","--print-certs"])
     require(re.search(r"Verified using v[23] scheme.*: true",sig),"no v2/v3 signature")

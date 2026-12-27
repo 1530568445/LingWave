@@ -36,7 +36,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
     TextView previous;
     TextView mode,title,zh,en,state,clock,go,history,export;
     String host="",token="",name="",pendingExport="";
-    boolean cloud,terms=true,foreground,waiting,ending,streaming,wide;
+    boolean cloud,terms=true,foreground,waiting,ending,streaming,wide,heldForSpeech;
     int epoch,segment;
     volatile Engine engine;
     volatile boolean accepting;
@@ -53,6 +53,19 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
             if(video.loaded()) {
                 video.tick();now=video.position;
                 clock.setText(Clip.time(now));
+                // Only resume pauses made by this guard, never ordinary user pauses.
+                if(engine instanceof Local && video.exo!=null && streaming && !ending) {
+                    boolean slow=((Local)engine).needsRest(heldForSpeech);
+                    if(heldForSpeech && !slow) {
+                        heldForSpeech=false;
+                        accepting=true;
+                        video.play();
+                    } else if(slow && video.playing) {
+                        heldForSpeech=true;
+                        video.pause();
+                    }
+                    if(heldForSpeech)state.setText("正在同步字幕，稍后自动继续播放…");
+                }
                 accepting=streaming&&video.playing&&!ending;
                 long t=SystemClock.elapsedRealtime();
                 if(!accepting)sincePlay=t;
@@ -277,7 +290,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
     void toggle() {
         if(engine!=null||waiting) {
             if(ending||!streaming||engine==null){stopAll("翻译已停止");return;}
-            ending=true;accepting=false;
+            ending=true;accepting=heldForSpeech=false;
             releaseCapture();
             state.setText("正在接收最后一句…");go.setText("立即停止");
             engine.finish();return;
@@ -393,7 +406,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
     boolean suppressSeek;long lastPrime=-1;
     @Override public void seeked(){
         if(!streaming||ending||suppressSeek)return;
-        accepting=streaming=false;
+        accepting=streaming=heldForSpeech=false;
         Engine e=engine;epoch++;engine=null;
         if(e!=null)e.close();
         waiting=true;state.setText("已跳转，正在同步新位置…");
@@ -407,7 +420,7 @@ public final class Main extends Activity implements VideoPane.Events,Playback.Si
         if(Playback.current.compareAndSet(this,null))stopService(new Intent(this,Playback.class));
     }
     void stopAll(String msg) {
-        epoch++;accepting=waiting=ending=streaming=false;
+        epoch++;accepting=waiting=ending=streaming=heldForSpeech=false;
         Engine old=engine;engine=null;
         if(old!=null)old.close();
         releaseCapture();

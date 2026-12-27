@@ -1,8 +1,6 @@
 name: Local playback and bilingual subtitles
 on:
   workflow_dispatch:
-  push:
-    paths: ['.github/workflows/playback-test.yml', 'ci/playback_test.py', 'smoke.sh']
 permissions:
   contents: read
   actions: read
@@ -25,9 +23,9 @@ jobs:
           from pathlib import Path
           index=json.loads((Path(os.environ['RUNNER_TEMP'])/'index.json').read_text())['artifacts']
           candidates=[a for a in index if a['name'].endswith('.apk') and not a['expired'] and a['workflow_run']['head_branch']=='main' and a['workflow_run']['head_repository_id']==int(os.environ['GITHUB_REPOSITORY_ID'])]
-          # Use the latest passing build. If the emulator step failed after packaging, select the first delivered APK for retesting.
+          # Select the newest tested build, or retest the latest packaged APK if no build passed.
           import subprocess
-          apk=min(candidates,key=lambda a:a['created_at'])
+          apk=max(candidates,key=lambda a:a['created_at'])
           for item in sorted(candidates,key=lambda a:a['created_at'],reverse=True):
               url="repos/"+os.environ['GITHUB_REPOSITORY']+"/actions/runs/"+str(item["workflow_run"]["id"])
               run=json.loads(subprocess.check_output(["gh","api",url]))
@@ -54,12 +52,7 @@ jobs:
           test "$(find package -type f | wc -l)" = 1
           cp "$(find package -type f | head -1)" "$RUNNER_TEMP/test.apk"
           echo "$DIGEST  $RUNNER_TEMP/test.apk" | sha256sum --check
-          python3 -m venv "$RUNNER_TEMP/uitest"
-          "$RUNNER_TEMP/uitest/bin/pip" install --quiet uiautomator2==3.10.1
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq espeak-ng ffmpeg > "$RUNNER_TEMP/packages.log"
-          espeak-ng -v en-us -s 130 -w "$RUNNER_TEMP/voice.wav" "The computer is on the table. We are learning about the internet. The server is in the office. We can connect to the network."
-          ffmpeg -loglevel error -f lavfi -i color=c=0x153732:s=480x270:r=12 -stream_loop 2 -i "$RUNNER_TEMP/voice.wav" -af 'apad=pad_dur=1' -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 44100 -ac 2 -movflags +faststart "$RUNNER_TEMP/LingWave-test.mp4"
+          bash ci/prepare_clip.sh
       - name: Exercise file playback, recognition and on-device translation
         run: |
           source ./smoke.sh "$RUNNER_TEMP/test.apk"

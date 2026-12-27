@@ -86,4 +86,23 @@ public class CoreTest {
         pcm.feed(b);
         assertEquals(1,count[0]);
     }
+
+    @Test public void pauseAndResumeWithHysteresis() {
+        assertFalse(AudioPace.hold(24,false));
+        assertTrue(AudioPace.hold(25,false));
+        assertTrue(AudioPace.hold(6,true));
+        assertFalse(AudioPace.hold(5,true));
+        assertFalse(AudioPace.hold(6,false));
+    }
+    @Test public void burstFollowedByRecovery() {
+        int toggles=0;
+        boolean held=false;
+        for(int n:new int[]{1,6,24,44,31,24,15,9,6,5,7,13,24,23,2,0}) {
+            boolean next=AudioPace.hold(n,held);
+            if(next!=held)toggles++;
+            held=next;
+        }
+        assertEquals(2,toggles);
+        assertFalse(held);
+    }
 }

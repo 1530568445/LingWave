@@ -105,7 +105,9 @@ def check():
     print("After Start:",started[:18],flush=True)
     # The subtitle placeholder stays visible until both models have loaded.
     # Check the action label, allowing the emulator time to draw its next frame.
-    deadline=time.monotonic()+210
+    deadline=time.monotonic()+350
+    visible=False
+    started_at=time.monotonic()
     preparing=False
     last=[]
     while time.monotonic()<deadline:
@@ -119,17 +121,24 @@ def check():
             last=texts
         if any(re.search(r"失败|中断|无法初始化|无法播放|跟不上播放",t) for t in texts):
             raise AssertionError("An error was rendered in the player")
-        if time.monotonic()>deadline-190 and not preparing and "准备好后，点击开始翻译" in texts:
+        if time.monotonic()>started_at+20 and not preparing and "准备好后，点击开始翻译" in texts:
             raise AssertionError("Start button did not trigger translation")
-        zh=[t for t in texts if re.search(r'电脑|计算机|桌子|桌上|互联网|因特网|服务器|办公室|网络|连接到|学习',t) and not t.startswith("本机翻译")]
-        en=[t for t in texts if re.search(r'\b(computer|table|internet|learning|server|office|network|connect)\b',t,re.I)]
+        zh=[t for t in texts if re.search(r'电脑|计算机|桌子|桌上|表格|互联网|因特网|服务器|办公室|网络|连接到|学习|上网|工作|路由器|交换机|程序|文件|下载|浏览器',t) and not t.startswith("本机翻译")]
+        en=[t for t in texts if re.search(r'\b(computer|table|internet|learning|server|office|network|connect|working|router|switch|program|file|download|browser)\b',t,re.I)]
         if zh and en:
-            capture()
-            print("PASS: the exact downloaded APK decoded a local MP4 and displayed both languages.",flush=True)
+            # Prefer a completed phrase for the screenshot.
+            if not visible or "本句完成" in " ".join(texts):
+                capture()
+            visible=True
             print("Visible English:",en, "Visible Chinese:",zh,flush=True)
+        if "本次翻译已完成" in texts:
+            assert visible, "No matching English and Chinese sentence on the player"
+            count=max([int(t.split()[-1]) for t in texts if re.fullmatch(r"字幕记录\s+\d+", t)] or [0])
+            assert count>=2, "Too few distinct captions for the full movie"
             assert sh("pidof",pkg,check=False).strip()
+            print("PASS: local MP4 reached end of playback with bilingual captions, rows:",count,flush=True)
             return
-    raise AssertionError("No bilingual subtitle detected before timeout")
+    raise AssertionError("Did not reach normal playback completion with bilingual subtitles")
 
 try:
     check()

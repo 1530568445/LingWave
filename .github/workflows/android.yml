@@ -2,7 +2,7 @@ name: LingWave APK
 on:
   workflow_dispatch:
   push:
-    paths: ['app/**', '*.gradle', 'gradle.properties', '*.py', 'smoke.sh', '.github/workflows/android.yml']
+    paths: ['app/**', '*.gradle', 'gradle.properties', '*.py', 'smoke.sh', 'ci/**', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -27,20 +27,32 @@ jobs:
         run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
       - name: Validate APK signature and contents
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk LingWave-0.1.1.apk
-          python3 verify_apk.py LingWave-0.1.1.apk
+          cp app/build/outputs/apk/debug/app-debug.apk LingWave-0.1.2.apk
+          python3 verify_apk.py LingWave-0.1.2.apk
       - name: Downloadable APK
         uses: actions/upload-artifact@v7
         with:
-          path: LingWave-0.1.1.apk
+          path: LingWave-0.1.2.apk
           archive: false
           if-no-files-found: error
           retention-days: 30
-      - name: Install and launch in a fresh Android emulator
-        timeout-minutes: 10
-        run: bash smoke.sh LingWave-0.1.1.apk
+      - name: Generate test video with English speech
+        run: bash ci/prepare_clip.sh
+      - name: Install, launch and translate the entire video on Android 15
+        timeout-minutes: 14
+        run: |
+          source ./smoke.sh LingWave-0.1.2.apk
+          "$RUNNER_TEMP/uitest/bin/python" ci/playback_test.py
+      - name: Save bilingual playback screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/playback-test.png
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Capture emulator home screen
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           path: ${{ runner.temp }}/lingwave-home.png

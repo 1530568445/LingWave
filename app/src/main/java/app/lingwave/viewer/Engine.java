@@ -39,7 +39,12 @@ abstract class Engine {
 
 final class Local extends Engine {
     private final Context ctx;
-    final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(40);
+    // Keep headroom for decoder bursts while the UI pauses a local file.
+    // Each frame holds 100 ms of mono PCM. The hard limit is 640 kB.
+    final ArrayBlockingQueue<byte[]> frames=new ArrayBlockingQueue<>(200);
+    boolean needsRest(boolean held) {
+        return AudioPace.hold(frames.size(),held);
+    }
     private Thread worker;
     private static Model english;
     private static synchronized Model load(Context ctx) throws Exception {
@@ -92,7 +97,7 @@ final class Local extends Engine {
         if(!done)emit(id,anchor,at,en,pendingZh,false);
         if(done||((previewAt<0||at-previewAt>=900)&&frames.size()<8&&en.indexOf(' ')>0)) {
             if(!en.equals(pendingEn)){
-                pendingZh=Tasks.await(t.translate(en),15,TimeUnit.SECONDS);
+                pendingZh=Tasks.await(t.translate(en),35,TimeUnit.SECONDS);
                 pendingEn=en;previewAt=at;
             }
             emit(id,anchor,at,en,pendingZh,done);
@@ -111,6 +116,12 @@ final class Local extends Engine {
             tr=Translation.getClient(new TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
                     .setTargetLanguage(TranslateLanguage.CHINESE).build());
             Tasks.await(tr.downloadModelIfNeeded(new DownloadConditions.Builder().build()),180,TimeUnit.SECONDS);
+            if(stopped)return;
+            // ML Kit initializes its runtime on the first sentence. Finish this
+            // before starting playback so it cannot block live speech recognition.
+            announce("正在启动本机翻译，准备好后将自动播放…");
+            reason="英中语言包启动失败，请检查可用内存后重试。";
+            Tasks.await(tr.translate("Hello."),60,TimeUnit.SECONDS);
             if(stopped)return;
             reason="本机翻译中断，重新开始可继续。";
             try(Recognizer r=new Recognizer(m,16000f)){
