@@ -1,0 +1,49 @@
+name: LingWave APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['app/**', '*.gradle', 'gradle.properties', '*.py', 'smoke.sh', '.github/workflows/android.yml']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.11.1'
+          cache-disabled: true
+      - name: Prepare English recognizer
+        run: python3 get_model.py
+      - name: Test and assemble
+        run: gradle --no-daemon --console=plain :app:testDebugUnitTest :app:assembleDebug
+      - name: Validate APK signature and contents
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk LingWave-0.1.1.apk
+          python3 verify_apk.py LingWave-0.1.1.apk
+      - name: Downloadable APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: LingWave-0.1.1.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Install and launch in a fresh Android emulator
+        timeout-minutes: 10
+        run: bash smoke.sh LingWave-0.1.1.apk
+      - name: Capture emulator home screen
+        if: success()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/lingwave-home.png
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 7
