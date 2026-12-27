@@ -59,6 +59,10 @@ done
 test "$ready" = 1
 echo 'Android booted'
 adb shell input keyevent 82
+adb shell settings put global stay_on_while_plugged_in 3
+adb shell settings put system screen_off_timeout 600000
+adb shell wm size 1080x2400
+adb shell wm density 400
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -69,10 +73,26 @@ adb shell pidof "$pkg" || {
   adb logcat -d -b crash | tail -80
   exit 1
 }
-adb shell uiautomator dump /sdcard/lingwave.xml
-adb pull /sdcard/lingwave.xml "$RUNNER_TEMP/home.xml"
-grep -q '选择手机里的视频' "$RUNNER_TEMP/home.xml"
-grep -q '打开 YouTube 视频' "$RUNNER_TEMP/home.xml"
+# A fresh image sometimes opens an unrelated system dialog after first boot.
+# Never dismiss an app crash or an ANR of the application under test.
+shown=0
+app_pid=$(adb shell pidof "$pkg" | tr -d '\r')
+for attempt in {1..6}; do
+    if adb shell uiautomator dump /sdcard/lingwave.xml && adb pull /sdcard/lingwave.xml "$RUNNER_TEMP/home.xml"; then
+        home="$RUNNER_TEMP/home.xml"
+        if grep -q '选择手机里的视频' "$home" && grep -q '打开 YouTube 视频' "$home"; then
+            shown=1
+            break
+        fi
+        grep -oE 'text="[^"]+"' "$home" | head -20 || true
+        if grep -q 'package="android"' "$home" && ! grep -Eq '听译伴|app.lingwave.viewer' "$home"; then
+            adb shell input keyevent BACK
+        fi
+    fi
+    test "$(adb shell pidof "$pkg" | tr -d '\r')" = "$app_pid"
+    sleep 3
+done
+test "$shown" = 1
 adb exec-out screencap -p > "$RUNNER_TEMP/lingwave-home.png"
 echo 'PASS: Android 15 install, launch and source choices'
 adb shell am force-stop "$pkg"
