@@ -2,7 +2,7 @@ name: Local playback and bilingual subtitles
 on:
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/playback-test.yml', 'ci/playback_test.py']
+    paths: ['.github/workflows/playback-test.yml', 'ci/playback_test.py', 'smoke.sh']
 permissions:
   contents: read
   actions: read
@@ -53,6 +53,13 @@ jobs:
         run: |
           source ./smoke.sh "$RUNNER_TEMP/test.apk"
           python3 ci/playback_test.py
+      - name: Preserve the exact tested installation file
+        uses: actions/upload-artifact@v7
+        with:
+          path: package/**/*.apk
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Diagnose simulator startup
         if: failure()
         run: |

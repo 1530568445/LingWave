@@ -1,37 +1,73 @@
 #!/usr/bin/env bash
-# Run only in the ephemeral Linux build VM, on a new emulator.
+# A disposable Android 15 virtual device for the hosted Linux job.
 set -euo pipefail
-pkg=app.lingwave.viewer
 apk="$1"
+pkg=app.lingwave.viewer
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-if [[ ! -c /dev/kvm ]]; then
-    echo '::warning::KVM unavailable, skipping device launch checks.'
-    exit 0
-fi
-if [[ ! -w /dev/kvm ]]; then sudo chgrp "$(id -gn)" /dev/kvm; sudo chmod g+rw /dev/kvm; fi
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avd=lingwave_ci
 image='system-images;android-35;google_apis;x86_64'
+test -c /dev/kvm || { echo 'This job requires hardware virtualization.'; exit 1; }
+if [[ ! -w /dev/kvm ]]; then
+  sudo chgrp "$(id -gn)" /dev/kvm
+  sudo chmod g+rw /dev/kvm
+fi
 sdkmanager --install "emulator" "$image" > "$RUNNER_TEMP/sdk.log"
-echo no | avdmanager create avd --force --name lingwave_ci -k "$image" -d pixel_6
-emulator -avd lingwave_ci -port 5554 -no-audio -no-window -no-boot-anim -gpu swiftshader_indirect -no-snapshot -memory 2048 -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
-emu=$!
-trap 'kill "$emu" 2>/dev/null || true' EXIT
+echo no | avdmanager create avd -f -n "$avd" -k "$image" -d pixel_6 -p "$ANDROID_AVD_HOME/$avd.avd"
+# Honor the explicit AVD location even if a tools release writes its index under XDG.
+if [[ ! -f "$ANDROID_AVD_HOME/$avd.ini" ]]; then
+    test -s "$ANDROID_AVD_HOME/$avd.avd/config.ini"
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/$avd.avd" > "$ANDROID_AVD_HOME/$avd.ini"
+fi
 export ANDROID_SERIAL=emulator-5554
-timeout 180 adb wait-for-device
-for t in $(seq 1 90); do
-    booted="$(adb shell getprop sys.boot_completed | tr -d '\r')"
-    if [[ "$booted" == 1 ]]; then break; fi
-    sleep 2
+adb start-server
+emulator -version
+emulator -list-avds
+emulator -accel-check
+log="$RUNNER_TEMP/emulator.log"
+cleanup_avd() {
+  code=$?
+  if ((code != 0)); then
+    tail -c 4000 "$log" || true
+    adb devices || true
+    if [[ -f "$RUNNER_TEMP/home.xml" ]]; then head -c 800 "$RUNNER_TEMP/home.xml"; fi
+  fi
+  if [[ -n "$emu" ]]; then kill "$emu" 2>/dev/null || true; fi
+}
+emu=""
+trap cleanup_avd EXIT
+emulator -port 5554 -avd "$avd" -no-window -gpu swiftshader -no-snapshot -noaudio \
+  -no-boot-anim -camera-back none -camera-front none -cores 2 \
+  -memory 2048 -partition-size 2048 -feature -Vulkan > "$log" 2>&1 &
+emu=$!
+ready=0
+for t in $(seq 1 100); do
+  if ! kill -0 "$emu" 2>/dev/null; then echo 'Emulator stopped before Android startup'; exit 1; fi
+  if [[ "$(timeout 4 adb get-state 2>/dev/null || true)" == device ]] &&
+     [[ "$(timeout 6 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '[:space:]' || true)" == 1 ]]; then
+      ready=1; break
+  fi
+  sleep 2
 done
-test "$booted" = 1
+test "$ready" = 1
+echo 'Android booted'
 adb shell input keyevent 82
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb install -r "$apk"
 adb shell am start -W -n "$pkg/.Main"
 sleep 3
-adb shell pidof "$pkg"
+adb shell pidof "$pkg" || {
+  adb logcat -d -b crash | tail -80
+  exit 1
+}
 adb shell uiautomator dump /sdcard/lingwave.xml
 adb pull /sdcard/lingwave.xml "$RUNNER_TEMP/home.xml"
 grep -q '选择手机里的视频' "$RUNNER_TEMP/home.xml"
 grep -q '打开 YouTube 视频' "$RUNNER_TEMP/home.xml"
 adb exec-out screencap -p > "$RUNNER_TEMP/lingwave-home.png"
-echo "Android 15 launch OK; local video and YouTube entry points present."
+echo 'PASS: Android 15 install, launch and source choices'
 adb shell am force-stop "$pkg"
