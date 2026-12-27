@@ -1,0 +1,69 @@
+name: Local playback and bilingual subtitles
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/playback-test.yml', 'ci/playback_test.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  playback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Identify latest build from this repository
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" > "$RUNNER_TEMP/index.json"
+          python3 - <<'PY'
+          import os,json
+          from pathlib import Path
+          index=json.loads((Path(os.environ['RUNNER_TEMP'])/'index.json').read_text())['artifacts']
+          apk=next(a for a in index if a['name'].endswith('.apk') and not a['expired'] and a['workflow_run']['head_branch']=='main' and a['workflow_run']['head_repository_id']==int(os.environ['GITHUB_REPOSITORY_ID']))
+          print('Selected',apk['name'],apk['digest'])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as log:
+              print('run='+str(apk['workflow_run']['id']),file=log)
+              print('name='+apk['name'],file=log)
+              print('sha='+apk['digest'].split(':')[-1],file=log)
+          PY
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.select.outputs.name }}
+          path: package
+          skip-decompress: true
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.select.outputs.run }}
+      - name: Verify download and generate a spoken English test clip
+        env:
+          DIGEST: ${{ steps.select.outputs.sha }}
+        run: |
+          test "$(find package -type f | wc -l)" = 1
+          cp "$(find package -type f | head -1)" "$RUNNER_TEMP/test.apk"
+          echo "$DIGEST  $RUNNER_TEMP/test.apk" | sha256sum --check
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg > "$RUNNER_TEMP/packages.log"
+          espeak-ng -v en-us -s 130 -w "$RUNNER_TEMP/voice.wav" "The computer is on the table. We are learning about the internet. The server is in the office. We can connect to the network."
+          ffmpeg -loglevel error -f lavfi -i color=c=0x153732:s=480x270:r=12 -stream_loop 2 -i "$RUNNER_TEMP/voice.wav" -af 'apad=pad_dur=1' -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 44100 -ac 2 -movflags +faststart "$RUNNER_TEMP/LingWave-test.mp4"
+      - name: Exercise file playback, recognition and on-device translation
+        run: |
+          source ./smoke.sh "$RUNNER_TEMP/test.apk"
+          python3 ci/playback_test.py
+      - name: Diagnose simulator startup
+        if: failure()
+        run: |
+          for f in sdk.log emulator.log; do
+            if test -f "$RUNNER_TEMP/$f"; then tail -c 1500 "$RUNNER_TEMP/$f"; fi
+          done
+      - name: Save playback screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/playback-test.png
+          archive: false
+          if-no-files-found: ignore
+          retention-days: 7
