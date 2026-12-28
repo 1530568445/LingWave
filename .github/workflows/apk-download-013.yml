@@ -1,0 +1,68 @@
+name: Provide the tested 0.1.3 APK for direct download
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/apk-download-013.yml']
+permissions: {}
+concurrency:
+  group: lingwave-apk-013
+  cancel-in-progress: false
+jobs:
+  verified-package:
+    if: github.repository_id == '1513774302'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      APK: LingWave-0.1.3.apk
+      SHA: 5fddba9805961e8113b08f1abb5670844e5da37ce22de47140c66027e356c97b
+      SOURCE: 4c4e0cc2d78046694ea399fbba738f4a8badcf55
+      TAG: v0.1.3
+    steps:
+      - name: Retrieve the exact APK from the successful Android 15 test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          gh api "$repo/actions/runs/52187174190" | jq -e --arg commit "$SOURCE" \
+            '.conclusion=="success" and .head_sha==$commit and .head_branch=="main"' >/dev/null
+          gh api "$repo/actions/runs/52187174190/artifacts" | jq -e --arg name "$APK" --arg hash "sha256:$SHA" \
+            '.artifacts[] | select(.id==18007491008 and .name==$name and .digest==$hash and .expired==false)' >/dev/null
+          gh api "$repo/actions/artifacts/18007491008/zip" > "$APK"
+          echo "$SHA  $APK" | sha256sum -c -
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+      - name: Attach the unchanged APK as a test build on its source revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo 'The release exists. No assets will be replaced.'
+            exit 0
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq 'length')" = 0
+          cat > notes.md <<'NOTES'
+          Android 10 及以上版本可安装。请在下方 Assets 里下载 **LingWave-0.1.3.apk**，无需解压。
+
+          保留英语原声，显示中英双语字幕。选择手机里的视频，点「开始翻译」。本机模式首次使用需要连接 Google 下载翻译语言包。千问同传需要另行配置百炼临时令牌，可能产生费用。
+
+          Android 15 模拟器已验证安装、本地视频双语字幕和 YouTube 播放器加载。YouTube 音频采集与千问付费接口尚未实测。本包使用测试签名。如旧版签名不同，请先导出需要保留的字幕，再卸载旧版安装。
+
+          SHA-256
+          `5fddba9805961e8113b08f1abb5670844e5da37ce22de47140c66027e356c97b`
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$SOURCE" \
+            --prerelease --latest=false --title "听译伴 0.1.3 · Android 测试版" --notes-file notes.md "$APK"
+      - name: Verify anonymous download with no token or browser cookies
+        run: |
+          set -euo pipefail
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$APK"
+          curl -q --fail --silent --show-error --location --proto '=https' --max-time 150 \
+            --retry 4 --retry-all-errors --retry-delay 4 --output phone.apk "$url"
+          echo "$SHA  phone.apk" | sha256sum -c -
+          cmp "$APK" phone.apk
+          echo "Verified direct download: $url"
+          wc -c phone.apk
